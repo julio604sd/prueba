@@ -1,0 +1,104 @@
+version: "3.8"
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: ec4-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-cobranzas}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cobranzas123}
+      POSTGRES_DB: ${POSTGRES_DB:-cobranzas_db}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./seed_data.sql:/docker-entrypoint-initdb.d/01-seed_data.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cobranzas} -d ${POSTGRES_DB:-cobranzas_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - cobranzas-net
+
+  redis:
+    image: redis:7-alpine
+    container_name: ec4-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - cobranzas-net
+
+  ms-gestion:
+    build: ./ms-gestion
+    container_name: ec4-ms-gestion
+    restart: unless-stopped
+    ports:
+      - "8001:8001"
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://cobranzas:cobranzas123@postgres:5432/cobranzas_db}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - cobranzas-net
+
+  ms-notificaciones:
+    build: ./ms-notificaciones
+    container_name: ec4-ms-notificaciones
+    restart: unless-stopped
+    ports:
+      - "8002:8002"
+    env_file:
+      - .env
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      MS_GESTION_URL: http://ms-gestion:8001
+    depends_on:
+      redis:
+        condition: service_healthy
+      ms-gestion:
+        condition: service_started
+    networks:
+      - cobranzas-net
+
+  ms-web:
+    build: ./ms-web
+    container_name: ec4-ms-web
+    restart: unless-stopped
+    ports:
+      - "8501:8501"
+    env_file:
+      - .env
+    environment:
+      MS_GESTION_URL: http://ms-gestion:8001
+    depends_on:
+      ms-gestion:
+        condition: service_started
+    networks:
+      - cobranzas-net
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  cobranzas-net:
+    driver: bridge
